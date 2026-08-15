@@ -465,3 +465,75 @@ test('C1. provider applies without Save; keyless cloud is offline, on-device Nan
   expect(out.canned).toBe(true);       // came from the bank, not the network
   expect(out.who).toBeTruthy();
 });
+
+// ---------------------------------------------------------------------------
+// C2 — NANO LIFECYCLE. Chrome fires downloadprogress on EVERY create(),
+// including cached ones, so creating a session per round flashed a bogus
+// 0->100% "download" before each answer and then sat on "100%" while the model
+// was actually generating. The model must load once at selection time, and
+// generation must announce itself as thinking.
+// ---------------------------------------------------------------------------
+const NANO_STUB = () => {
+  const st = { creates: 0, monitors: 0, hold: false, release: null };
+  window.__nanoStub = st;
+  window.LanguageModel = {
+    availability: async () => st.available || 'downloadable',
+    create: async (opts) => {
+      st.creates++;
+      const sys = (opts && opts.initialPrompts && opts.initialPrompts[0].content) || '';
+      if (opts && opts.monitor) {                 // only the warm-up should do this
+        st.monitors++;
+        const ls = [];
+        opts.monitor({ addEventListener: (n, fn) => { if (n === 'downloadprogress') ls.push(fn); } });
+        ls.forEach(fn => fn({ loaded: 0.5 }));
+        ls.forEach(fn => fn({ loaded: 1 }));
+      }
+      st.available = 'available';                 // cached from here on
+      const classify = /classif/i.test(sys);
+      return {
+        prompt: () => new Promise(res => {
+          const answer = classify
+            ? '{"axis":"criticism-vs-reputation","direction":"toward-restriction"}'
+            : '{"castId":"aron","who":"Dr. Aron Sethi","role":"a science writer","harm":"Sued for a truthful column.","reading":"Read literally, your ban reaches honest criticism.","realCase":null,"concept":"chilling effect","def":"Fear of trouble silences allowed speech."}';
+          if (st.hold && !classify) st.release = () => res(answer); else res(answer);
+        }),
+        destroy() {}
+      };
+    }
+  };
+};
+
+test('C2. Nano loads once on selection, and generation shows a ticking "thinking" line', async ({ page }) => {
+  await page.addInitScript(NANO_STUB);
+  await page.goto(APP_URL);                       // re-load with the stub installed
+
+  // Selecting Nano loads the model NOW, not on the first round.
+  await page.selectOption('#provider', 'nano');
+  await expect.poll(() => page.evaluate(() => window.__nanoStub.creates)).toBe(1);
+  expect(await page.evaluate(() => window.__nanoStub.monitors)).toBe(1);   // one download UI
+  await expect.poll(() => page.evaluate(() => window.__civics.Nano.loaded())).toBe(true);
+  await expect(page.locator('#status')).toContainText('loaded');
+
+  // Now run a round with the answer held open, and watch the status line.
+  await page.evaluate(() => {
+    window.__nanoStub.hold = true;
+    window.__round = (async () => {
+      document.getElementById('newrule').value = 'No one may say anything false about a person.';
+      await window.__civics.commitRule();
+      await window.__civics.testIt();
+    })();
+  });
+  await expect(page.locator('#status')).toContainText('thinking');
+  await expect(page.locator('#status')).not.toContainText('Downloading');   // the bug
+  const first = await page.locator('#status').textContent();
+  await page.waitForTimeout(1100);
+  expect(await page.locator('#status').textContent()).not.toBe(first);      // it ticks
+
+  await page.evaluate(async () => { window.__nanoStub.release(); await window.__round; });
+
+  // The whole round used the live model, and never re-showed a download.
+  expect(await page.evaluate(() => window.__nanoStub.monitors)).toBe(1);
+  expect(await page.evaluate(() => window.__nanoStub.creates)).toBeGreaterThan(1);
+  await expect(page.locator('#scene')).toContainText('Aron Sethi');
+  await expect(page.locator('#status')).not.toContainText('thinking');      // cleared after
+});

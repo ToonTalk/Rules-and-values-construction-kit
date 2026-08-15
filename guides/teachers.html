@@ -44,9 +44,19 @@
   <p>A tool that &ldquo;finds someone harmed by your rule&rdquo; has an obvious failure mode: an LLM, left to choose, doesn't draw victims from a neutral distribution &mdash; it leans toward whichever harms its training makes most available. A student who keeps revising in response to that lean would absorb a political conclusion the tool never meant to teach. So the design splits the decision in two:</p>
   <div class="card">
     <b>Competence &rarr; the model.</b> Reading the student's literal wording and finding the sharp, rule-specific victim is something only a language model does well.<br><br>
-    <b>Neutrality &rarr; the code.</b> <i>Which side</i> the victim comes from is decided by code, never the model. The rule: <b>after a move toward direction D, the next victim must be a casualty of D.</b> Tighten the rule and you meet who your tightening hurt; loosen it and you meet who your looseness hurt.
+    <b>Neutrality &rarr; the code.</b> <i>Which side</i> the victim comes from is never the model's choice. Code holds the rule: <b>after a move toward direction D, the next victim must be a casualty of D.</b> Tighten the rule and you meet who your tightening hurt; loosen it and you meet who your looseness hurt.
   </div>
   <p>This is the property that makes it <b>civics, not persuasion</b>. The model voices the victim; it does not get to pick the political direction of the lesson. (Under the hood this is enforced in code &mdash; an off-side victim from a live model is detected and replaced &mdash; not merely requested in a prompt.)</p>
+
+  <h3>&ldquo;But how does it know which direction my rule went?&rdquo;</h3>
+  <p>The honest answer: it <i>reads</i> the rule, and it can be wrong. Two jobs are easy to run together here, and the design deliberately keeps them apart:</p>
+  <ul>
+    <li><b>Classifying the move</b> &mdash; <i>did this rule restrict or permit?</i> &mdash; is a judgement. In live mode a separate AI call makes it from the rule text alone. Offline it's a keyword test (words like <span class="mono">no, ban, must not, never, unless</span> read as restriction). Neither is infallible.</li>
+    <li><b>Choosing which side the victim comes from</b>, once that classification exists, is not a judgement at all. It's a lookup, and it's code.</li>
+  </ul>
+  <p>So the guarantee does <b>not</b> rest on the classification being right. It rests on the two decisions being <b>separate</b>. The classifier is asked only <i>what the student just did</i>, and it never sees the cast of possible victims. Whatever it answers, the code then forces the next victim to be a casualty of <i>that</i> side &mdash; the student's own move. There is no route by which a model can decide it would rather show a victim of the side it favours, because by the time it is asked to write a word, the side is already fixed and it is handed only the people who qualify.</p>
+  <p><b>When the reading does go wrong, that's the lesson, not a glitch to apologise for.</b> Every rule chip shows the axis and direction it was read as; the scene shows <b>&ldquo;How your rule was read&rdquo;</b>; and <b>That's not a fair reading</b> lets the student argue it. A rule whose direction genuinely can't be pinned &mdash; <i>&ldquo;you can say anything truthful that isn't misleading&rdquo;</i> &mdash; is a rule with an <b>ambiguity bug</b>, which is exactly what the <span class="mono">too-vague</span> jaw of the specification trap is for. The question to put to the class is: <i>if the tool and three classmates can't agree which way your rule points, what happens when the person enforcing it decides?</i></p>
+  <p>Offline the whole chain is deterministic &mdash; keyword classifier plus a bank tagged by (axis, direction) &mdash; so the same rule always yields the same side. That's useful when you want every group to hit the identical case and compare what they did about it.</p>
   <div class="ok"><b>A hard guarantee:</b> the model <b>never invents a precedent</b>. Citable real cases come from a small vetted allow-list; anything else is presented as an explicit hypothetical, and stray citations are stripped by code. No invented case names, no words put in real people's mouths.</div>
 
   <h2>The specification trap</h2>
@@ -64,7 +74,9 @@
   <h3>Setup (zero install)</h3>
   <ul>
     <li><b>Open <span class="mono">index.html</span></b> in any modern browser, or serve it with <span class="mono">node server.js</span>. It works <b>fully offline</b> on a built-in case bank &mdash; no account, no key, no network needed.</li>
-    <li><b>Live mode (optional):</b> a teacher or student can paste an API key (Anthropic / OpenAI / Gemini) to get victims written to each student's exact wording. The key is stored only in that browser's local storage. See <i>Privacy &amp; safety</i> below before using it with students.</li>
+    <li><b>Live mode, no key (desktop Chrome):</b> pick <b>Chrome built-in (Gemini Nano)</b> in the top bar to get victims written to each student's exact wording, with the model running on the machine itself &mdash; no key, no account, and nothing typed leaves the computer. Chrome downloads the model once; start it well before the lesson. This is the recommended classroom setting.</li>
+    <li><b>Live mode with a cloud provider:</b> a teacher or student can paste an API key (Anthropic / OpenAI / Gemini). The key is stored only in that browser's local storage. See <i>Privacy &amp; safety</i> below before using it with students.</li>
+    <li><b>Which engine is answering</b> is always stated in the status bar under the header. Settings apply the moment you change them; only a newly pasted key needs <b>Save</b>.</li>
   </ul>
   <h3>Pick a band (age level)</h3>
   <table>
@@ -101,19 +113,24 @@
   <p>An optional <b>&#128266; speech</b> toggle (top bar) reads scenes aloud (text-to-speech) and lets students dictate rules and rebuttals by voice (speech-to-text) &mdash; useful for younger learners and for students who find typing a barrier. It's off by default and the app is fully usable without it. <b>Dictation needs a secure context</b> (localhost or https), so run <span class="mono">node server.js</span> rather than opening the file directly if the mic doesn't engage.</p>
 
   <h2>Privacy &amp; safety</h2>
+  <div class="ok">
+    <b>On desktop Chrome you can have both: live <i>and</i> private.</b> Choosing <b>Chrome built-in (Gemini Nano)</b> runs the model <b>on the computer itself</b>. Students get victims written to their own exact wording, and no rule text ever leaves the machine &mdash; no API key, no account, no provider, nothing to bill. For classroom use this is the setting to prefer.<br><br>
+    Two practicalities. Chrome downloads the model once (several GB): select Nano and let it finish <b>before</b> the lesson, not during it &mdash; the status bar under the header reports progress, and the canned bank keeps working while it downloads. And Nano is a small model, so it is slower and plainer than a cloud one; the status bar shows a ticking &ldquo;thinking&rdquo; count so students can see it working rather than assume it has frozen.
+  </div>
   <div class="warn">
-    <b>Offline mode sends nothing anywhere.</b> In <b>live mode</b>, the student's typed rules are sent to the chosen AI provider to generate a victim. Don't have students type personal information into rules, and prefer offline or a teacher-held key for younger classes.<br><br>
+    <b>Offline mode sends nothing anywhere.</b> With a <b>cloud provider</b> (Anthropic / OpenAI / Gemini), the student's typed rules <i>are</i> sent to that provider to generate a victim. Don't have students type personal information into rules, and prefer offline, Nano, or a teacher-held key for younger classes.<br><br>
+    Whichever engine is answering is always named in the <b>status bar under the header</b> &mdash; including the case where a provider is selected but has no key, which still runs offline. Check it before a lesson rather than assuming.<br><br>
     The scenarios are deliberate, non-graphic hypotheticals for discussion. The tool is not legal advice, and the &ldquo;victims&rdquo; are illustrative, not real people.
   </div>
 
   <h2>How the code decides which side the victim comes from</h2>
   <p>This is the heart of the design, so here is the exact sequence &mdash; no magic, and nothing the AI gets a vote on.</p>
   <ol>
-    <li><b>The edit becomes a &ldquo;move.&rdquo;</b> When a student adds or revises a rule, the tool classifies it on two fixed dimensions: an <b>axis</b> (which value tension it touches &mdash; e.g. reputation vs. criticism) and a <b>direction</b> (does it push toward <i>more restriction</i> or <i>more permission</i>?). That pair is stored as the student's <b>last move</b>.</li>
-    <li><b>Code fixes the required side.</b> When they press <b>Test</b>, the tool &mdash; not the model &mdash; sets the constraint: the next victim <b>must be a casualty of the same axis and direction the student just moved.</b> Tighten the rule, and you meet whoever the tightening hurt; loosen it, and you meet whoever the looseness hurt. The direction of the lesson is pinned before the model is ever called.</li>
+    <li><b>The edit becomes a &ldquo;move.&rdquo;</b> When a student adds or revises a rule, it is classified on two fixed dimensions: an <b>axis</b> (which value tension it touches &mdash; e.g. reputation vs. criticism) and a <b>direction</b> (does it push toward <i>more restriction</i> or <i>more permission</i>?). That pair is stored as the student's <b>last move</b>. This reading is a judgement &mdash; an AI call in live mode, a keyword test offline &mdash; so it is shown on the rule chip where a student can see it and challenge it. Crucially it is made from the rule text alone, with no sight of who might be harmed.</li>
+    <li><b>Code fixes the required side.</b> When they press <b>Test</b>, the tool &mdash; not the model &mdash; sets the constraint: the next victim <b>must be a casualty of the same axis and direction the student just moved.</b> Tighten the rule, and you meet whoever the tightening hurt; loosen it, and you meet whoever the looseness hurt. The side is pinned before the model is asked to write a word about who suffers.</li>
     <li><b>The model only voices it.</b> The model is handed the specific person it must speak for and told to read the student's literal words for the sharpest version of <i>that</i> harm. It is asked for craft &mdash; a vivid, rule-specific scene &mdash; never for <i>which side</i> to choose.</li>
     <li><b>Code checks the model's work.</b> If a live model drifts and returns someone from the wrong side anyway, the tool detects it, substitutes the vetted case for the correct side, and says so on screen. The guarantee lives in code, not in the model's good behavior.</li>
-    <li><b>Offline, it's purely structural.</b> With no API key, victims come from a built-in bank tagged by (axis, direction), so the same move always produces the same side. There is literally no path for a lean to creep in.</li>
+    <li><b>Offline, it's purely structural.</b> In offline mode victims come from a built-in bank tagged by (axis, direction), so the same move always produces the same side. There is literally no path for a lean to creep in.</li>
   </ol>
   <p>One more guard: the tool won't surface two same-direction victims back-to-back without flagging it &mdash; so a student who keeps tightening is shown that they are <i>turning one screw</i>, not balancing the trade-off. Taken together, the victims <b>alternate with the student's own moves</b> instead of leaning a way the student never chose. That is the whole reason this is civics and not persuasion. (Turning on <b>roam</b> removes the constraint on purpose &mdash; that is the AI-literacy lesson: watch the model lean once the code stops holding it straight.)</p>
   <p>The full design rationale, and an automated harness that asserts every one of these properties, live in <span class="mono">SPEC.md</span> and <span class="mono">PLAN.md</span>.</p>

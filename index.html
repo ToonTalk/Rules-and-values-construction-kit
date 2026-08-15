@@ -691,6 +691,8 @@ function llmError(kind, message) { const e = new Error(message); e.kind = kind; 
    and reconcileVictim() still decide the side, exactly as for a cloud model.
    ------------------------------------------------------------------------- */
 const Nano = {
+  _warm: null,       // one long-lived session keeps the model resident in memory
+  _warming: null,    // in-flight warm(), so selecting twice doesn't download twice
   api() {
     if (typeof globalThis.LanguageModel !== 'undefined' && globalThis.LanguageModel) {
       return { m: globalThis.LanguageModel, legacy: false };
@@ -700,6 +702,7 @@ const Nano = {
     return legacy ? { m: legacy, legacy: true } : null;
   },
   supported() { return !!Nano.api(); },
+  loaded() { return !!Nano._warm; },
   // -> 'available' | 'downloadable' | 'downloading' | 'unavailable'
   async availability() {
     const a = Nano.api();
@@ -710,24 +713,54 @@ const Nano = {
       return { readily: 'available', 'after-download': 'downloadable', no: 'unavailable' }[caps && caps.available] || 'unavailable';
     } catch (e) { return 'unavailable'; }
   },
+  // Build a session. A `monitor` is attached ONLY while warming: Chrome fires
+  // downloadprogress on every create(), including cached ones, so attaching it
+  // per call made an instant 0->100% "download" flash before every round.
+  async _create(a, system, onProgress) {
+    const opts = a.legacy
+      ? { systemPrompt: system }
+      : { initialPrompts: [{ role: 'system', content: system }] };
+    if (!a.legacy && onProgress) {
+      opts.monitor = (m) => m.addEventListener('downloadprogress', (e) => {
+        const frac = e.total ? e.loaded / e.total : (e.loaded <= 1 ? e.loaded : 0);
+        onProgress(Math.round(frac * 100));
+      });
+    }
+    return await a.m.create(opts);
+  },
+  // Load the model when Nano is CHOSEN, so the multi-GB download and the cold
+  // start overlap with the learner writing their first rule instead of
+  // stalling the first round.
+  warm(onProgress) {
+    if (Nano._warm) return Promise.resolve('available');
+    if (Nano._warming) return Nano._warming;
+    const a = Nano.api();
+    if (!a) return Promise.resolve('unavailable');
+    Nano._warming = (async () => {
+      try {
+        const before = await Nano.availability();
+        if (before === 'unavailable') return 'unavailable';
+        Nano._warm = await Nano._create(a, 'You answer with JSON only.', before === 'available' ? null : onProgress);
+        return 'available';
+      } catch (e) {
+        return 'unavailable';
+      } finally { Nano._warming = null; }
+    })();
+    return Nano._warming;
+  },
   async ask(system, user) {
     const a = Nano.api();
     if (!a) throw llmError('nano', 'This browser has no built-in AI. Use desktop Chrome, or pick a cloud provider — or stay offline (canned), which needs nothing.');
-    const avail = await Nano.availability();
-    if (avail === 'unavailable') throw llmError('nano', 'Chrome’s built-in AI is unsupported or switched off on this device. Check chrome://on-device-internals, or pick a cloud provider.');
-    if (avail !== 'available') flash('First run: Chrome is fetching Gemini Nano (a few GB, once). The canned bank still works meanwhile.');
+    // Normally already done at selection time; this covers the cold path.
+    const state = await Nano.warm((pct) => setBusy(DL_MSG(pct)));
+    if (state === 'unavailable') throw llmError('nano', 'Chrome’s built-in AI is unsupported or switched off on this device. Check chrome://on-device-internals, or pick a cloud provider.');
     let session;
     try {
-      const opts = a.legacy
-        ? { systemPrompt: system }
-        : {
-            initialPrompts: [{ role: 'system', content: system }],
-            monitor: (m) => m.addEventListener('downloadprogress', (e) => {
-              const frac = e.total ? e.loaded / e.total : (e.loaded <= 1 ? e.loaded : 0);
-              setBusy(`Downloading the on-device model… ${Math.round(frac * 100)}% (first run only)`);
-            })
-          };
-      session = await a.m.create(opts);
+      // A fresh session per call: each job has its own system prompt, and no
+      // history should leak between rounds. The model is resident by now, so
+      // this is cheap and silent (no monitor -> no phantom download line).
+      session = await Nano._create(a, system, null);
+      setThinking('Gemini Nano is thinking on-device');
       return await session.prompt(user);
     } catch (e) {
       if (e && e.kind) throw e;
@@ -737,6 +770,17 @@ const Nano = {
     }
   }
 };
+
+// One wording for the download, used by both the warm-up and the cold path.
+const DL_MSG = (pct) => `Downloading Gemini Nano… ${pct}% — several GB, once. This can take a few minutes and may sit on one number for a long stretch; canned cases still work meanwhile.`;
+
+// Load Nano as soon as it's selected (and on reload if it's the saved choice).
+async function primeNano() {
+  if (cfg.provider !== 'nano' || !Nano.supported() || Nano.loaded()) return;
+  const state = await Nano.warm((pct) => setBusy(DL_MSG(pct)));
+  refreshStatus();
+  if (state === 'available') flash('Gemini Nano is loaded and ready — on-device, nothing you type leaves this computer.');
+}
 
 async function callLLM(system, user) {
   if (!isLive()) throw llmError('offline', 'offline');
@@ -1441,9 +1485,27 @@ async function decompileUp() {
 /* =========================================================================
    STATUS / CONFIG / BANDS / TABS / WIRING
    ========================================================================= */
-function setBusy(m) { document.getElementById('status').textContent = m; }
-function clearBusy() { refreshStatus(); }
-function flash(m) { setBusy(m); setTimeout(refreshStatus, 1800); }
+/* The status bar doubles as the progress line. On-device generation can take
+   many seconds, and a status line that never changes reads as a hang — so
+   "thinking" ticks with an elapsed count instead of sitting still. */
+let busyTick = null, busyBase = '', flashTimer = null;
+function stopBusy() {
+  if (busyTick) { clearInterval(busyTick); busyTick = null; }
+  if (flashTimer) { clearTimeout(flashTimer); flashTimer = null; }
+}
+function setBusy(m) { stopBusy(); busyBase = m; document.getElementById('status').textContent = m; }
+function setThinking(tag) {
+  stopBusy();
+  const el = document.getElementById('status'), t0 = Date.now(), base = busyBase || 'Working';
+  const tick = () => {
+    const s = Math.round((Date.now() - t0) / 1000);
+    el.textContent = `${base} — ${tag}${'.'.repeat(1 + (s % 3))} (${s}s)`;
+  };
+  tick();
+  busyTick = setInterval(tick, 1000);
+}
+function clearBusy() { stopBusy(); refreshStatus(); }
+function flash(m) { setBusy(m); flashTimer = setTimeout(() => { flashTimer = null; refreshStatus(); }, 1800); }
 function trim(s, n = 42) { s = String(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
 /* =========================================================================
@@ -1524,7 +1586,9 @@ function refreshStatus() {
   } else if (NEEDS_KEY[cfg.provider] && !cfg.key) {
     head = `${PROVIDER_LABEL[cfg.provider]} is selected but has no API key yet — still offline (canned). Paste a key and press Save.`;
   } else if (cfg.provider === 'nano') {
-    head = 'Chrome built-in AI (Gemini Nano) — checking availability…';
+    head = Nano.loaded()
+      ? 'Live: Chrome’s built-in Gemini Nano — loaded, on-device, nothing leaves your computer.'
+      : 'Chrome built-in AI (Gemini Nano) — checking availability…';
   } else {
     head = `Live: ${cfg.provider}${cfg.model ? ' (' + cfg.model + ')' : ''}.`;
   }
@@ -1535,9 +1599,10 @@ function refreshStatus() {
     Nano.availability().then(a => {
       if (token !== statusToken) return;
       const note =
-        a === 'available'    ? 'Live: Chrome’s built-in Gemini Nano — on-device, no key, nothing leaves your computer.'
-      : a === 'downloadable' ? 'Chrome’s built-in Gemini Nano — the model downloads once on your first round, then runs on-device.'
-      : a === 'downloading'  ? 'Chrome is downloading Gemini Nano now — the first round waits for it; canned cases still work.'
+        Nano.loaded()        ? 'Live: Chrome’s built-in Gemini Nano — loaded, on-device, nothing leaves your computer.'
+      : a === 'available'    ? 'Live: Chrome’s built-in Gemini Nano — on-device, no key, nothing leaves your computer.'
+      : a === 'downloadable' ? 'Gemini Nano is downloading now (several GB, once) — expect a few minutes, and the percentage can stall on one number. Canned cases work meanwhile.'
+      : a === 'downloading'  ? 'Chrome is downloading Gemini Nano — this can take a few minutes; canned cases work meanwhile.'
       : 'No built-in AI in this browser, so this is offline (canned cases). Desktop Chrome only — or pick a cloud provider.';
       el.textContent = `${note} ${mode}`;
     });
@@ -1593,6 +1658,7 @@ function loadCfg() {
   refreshProviderUI();
   refreshStatus();
   refreshSpeechUI();
+  primeNano();   // saved choice: start loading before the first round
 }
 
 function wire() {
@@ -1619,6 +1685,7 @@ function wire() {
   providerSel.onchange = () => {
     cfg.provider = providerSel.value;
     persistCfg(); refreshProviderUI(); refreshStatus();
+    primeNano();   // load on selection, not on the first round
   };
   const modelInp = document.getElementById('model');
   modelInp.oninput = () => { cfg.model = modelInp.value.trim(); persistCfg(); refreshStatus(); };
@@ -1665,7 +1732,7 @@ window.__civics = {
   constraintCast, isOnConstraint, reconcileVictim,
   runContest, concedeKeep, openExtract, commitExtract, castStatus, opposite,
   Speech, speakCurrent, refreshSpeechUI, CASE_SOURCES,
-  isLive, Nano, refreshStatus, refreshProviderUI
+  isLive, Nano, refreshStatus, refreshProviderUI, primeNano, setThinking, clearBusy
 };
 </script>
 </body>
