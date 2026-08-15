@@ -67,6 +67,13 @@
   .note.warn { background: var(--warnbg); color: var(--warn); border: 1px solid #e7d8a8; }
   .note.info { background: #eef3ee; color: var(--help); border: 1px solid #cfe0d2; }
   .fg-entry { border: 1px solid var(--b); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; font-size: 14px; background: var(--panel); }
+  .ratify-card { border: 2px solid var(--help); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; font-size: 14px; background: var(--panel); }
+  .ratify-card h4 { margin: 0 0 4px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--help); }
+  .ratify-card .costs { font-style: italic; }
+  .ratify-card .amended { color: var(--warn); font-size: 13px; margin-top: 6px; display: block; }
+  .ratify-open { margin-top: 4px; }
+  #ratify-panel .who-row { display: flex; justify-content: space-between; font-size: 14px; padding: 3px 0; }
+  #ratify-panel .who-row.harmed { color: var(--harm); font-weight: 600; }
   .fg-entry .phrasing { font-style: italic; }
   .fg-entry .name { color: var(--accent); font-weight: 600; }
   .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
@@ -173,6 +180,7 @@
     <h2>Field guide <span class="sub">— the patterns you've named</span></h2>
     <div id="fieldguide"><p class="muted" id="fg-empty"></p></div>
     <div class="win" id="win"></div>
+    <div id="ratify-panel"></div>
   </section>
 </main>
 
@@ -319,7 +327,7 @@ const BANDS = {
     copy: {
       ruleHint: "Write a speech rule in your own words, e.g. “People can say anything they want.”",
       sceneEmpty: "Add a rule, then press Test it. Someone affected by your rule will show up here.",
-      fgEmpty: "When a fix of yours breaks something else, you’ll name the pattern. Your notes collect here.",
+      fgEmpty: "There is no perfect rule — you win by choosing which problems you’ll accept, and knowing why. When a fix of yours breaks something else, you’ll name the pattern here.",
       castNote: "These six share your society. Watch who your rule helps and who it hits.",
       valueHint: "State a value in your own words, e.g. “People should be free to criticize the powerful.”",
       dilemmas: [
@@ -413,7 +421,7 @@ const BANDS = {
     copy: {
       ruleHint: "Write a playground rule in your own words, e.g. “Everyone can play however they want.”",
       sceneEmpty: "Add a rule, then press Test it. A kid affected by your rule will show up here.",
-      fgEmpty: "When a fix of yours breaks something else, you’ll name the pattern. Your notes collect here.",
+      fgEmpty: "There is no perfect rule — you win by choosing which problems you’ll accept, and knowing why. When a fix of yours breaks something else, you’ll name the pattern here.",
       castNote: "These six share the playground. Watch who your rule helps and who it hits.",
       valueHint: "State a value in your own words, e.g. “Everyone should get a fair turn.”",
       dilemmas: [
@@ -511,7 +519,7 @@ const BANDS = {
     copy: {
       ruleHint: "Write a data or surveillance rule in your own words, e.g. “The government can collect any data it needs to stop crime.”",
       sceneEmpty: "Add a rule, then press Test it. Someone affected by your data rule will show up here.",
-      fgEmpty: "When a fix of yours breaks something else, you’ll name the pattern. Your notes collect here.",
+      fgEmpty: "There is no perfect rule — you win by choosing which problems you’ll accept, and knowing why. When a fix of yours breaks something else, you’ll name the pattern here.",
       castNote: "These six share one society’s data. Watch who your rule protects and who it exposes.",
       valueHint: "State a value in your own words, e.g. “People should be able to live without being watched.”",
       dilemmas: [
@@ -609,7 +617,7 @@ const BANDS = {
     copy: {
       ruleHint: "Write a land-use rule in your own words, e.g. “Owners can build whatever they want on their own land.”",
       sceneEmpty: "Add a rule, then press Test it. Someone affected by your land rule will show up here.",
-      fgEmpty: "When a fix of yours breaks something else, you’ll name the pattern. Your notes collect here.",
+      fgEmpty: "There is no perfect rule — you win by choosing which problems you’ll accept, and knowing why. When a fix of yours breaks something else, you’ll name the pattern here.",
       castNote: "These six share one town. Watch who your rule protects and who it displaces.",
       valueHint: "State a value in your own words, e.g. “A neighborhood should have a say in what gets built.”",
       dilemmas: [
@@ -656,6 +664,7 @@ const S = {
   formFlags: {},        // subtype -> currently present? (drives form cast status)
   cleared: new Set(),   // cast ids the learner argued safe via a conceded contest
   editLog: [],          // [{t, kind, detail}]
+  ratified: null,       // {phrasing, harmed:[names], when, amended} — the commit-with-eyes-open close
   // phase 2
   values: [],           // [{id, text}]
   phase: 'rules'
@@ -1135,15 +1144,93 @@ function renderScene() {
 
 function renderFG() {
   const el = document.getElementById('fieldguide');
-  if (!S.fieldGuide.length) { el.innerHTML = `<p class="muted">${esc(band().copy.fgEmpty)}</p>`; }
+  // The ratified statement leads the field guide: the guide is the scoreboard,
+  // and committing-with-eyes-open is the win it keeps score toward.
+  const seal = S.ratified
+    ? `<div class="ratify-card">
+        <h4>Ratified — costs accepted</h4>
+        <span class="costs">“${esc(S.ratified.phrasing)}”</span>
+        ${S.ratified.harmed.length ? `<br><span class="muted">Accepted harm to: ${esc(S.ratified.harmed.join(', '))}.</span>` : ''}
+        ${S.ratified.amended ? `<span class="amended">Amended since ratification — ratify again when you’re ready.</span>` : ''}
+      </div>`
+    : '';
+  if (!S.fieldGuide.length) { el.innerHTML = seal + `<p class="muted">${esc(band().copy.fgEmpty)}</p>`; }
   else {
-    el.innerHTML = S.fieldGuide.map(e =>
+    el.innerHTML = seal + S.fieldGuide.map(e =>
       `<div class="fg-entry"><span class="phrasing">“${esc(e.phrasing)}”</span><br>
         <span class="name">${esc(e.concept)}</span> — ${esc(e.def)}</div>`).join('');
   }
   document.getElementById('win').textContent = S.fieldGuide.length
     ? `${S.fieldGuide.length} pattern${S.fieldGuide.length > 1 ? 's' : ''} named. You don’t win by writing a leak-free rule — there isn’t one. You win by choosing which errors you’ll accept, and knowing why.`
     : '';
+  // Offer ratification once the learner has felt at least one trade-off
+  // (a named pattern). Never while a ratification is current and un-amended.
+  const rp = document.getElementById('ratify-panel');
+  if (rp && !rp.querySelector('.panel')) {
+    const eligible = S.rules.length && S.fieldGuide.length && (!S.ratified || S.ratified.amended);
+    rp.innerHTML = eligible
+      ? `<button class="primary ratify-open" id="ratify-open">Ratify — commit with eyes open</button>`
+      : '';
+    const b = document.getElementById('ratify-open');
+    if (b) b.onclick = openRatify;
+  }
+}
+
+/* =========================================================================
+   RATIFY — the closing move (SPEC victory condition, made a mechanic).
+   The loop never resolves on its own: the constraint guarantees a next
+   victim forever. Ratifying lets the learner END a session by declaring the
+   ruleset final, looking at who is still harmed, and naming, in their own
+   words, which costs they accept. Read-only w.r.t. the engine: never sets
+   lastMove, never fires a case, never touches the neutrality machinery.
+   ========================================================================= */
+function openRatify() {
+  const rp = document.getElementById('ratify-panel');
+  const roster = band().cast.map(m => {
+    const st = castStatus(m);
+    return `<div class="who-row ${st}"><span>${esc(m.who)} <span class="muted">— ${esc(m.role)}</span></span><span>${st}</span></div>`;
+  }).join('');
+  const harmed = band().cast.filter(m => castStatus(m) === 'harmed');
+  rp.innerHTML = `<div class="panel">
+    <h3>Ratify your rules?</h3>
+    <p class="muted">This is how a round ends: not with a perfect rule, but with a choice. Here is your community under the rules as written:</p>
+    ${roster}
+    <p class="muted" style="margin-top:8px">${harmed.length
+      ? 'In your OWN words: which problems are you choosing to live with, and why is this rule still worth it?'
+      : 'No one is harmed under the current reading — but every rule leaks somewhere. In your OWN words: which risks are you accepting by stopping here?'}</p>
+    <textarea id="ratify-phrasing" placeholder="I accept that…"></textarea>
+    <div class="row">
+      <button class="primary" id="ratify-commit">Ratify</button>
+      <button id="ratify-later">Not yet — keep debugging</button>
+    </div>
+  </div>`;
+  document.getElementById('ratify-commit').onclick = commitRatify;
+  document.getElementById('ratify-later').onclick = () => { rp.innerHTML = ''; renderFG(); };
+}
+
+function commitRatify() {
+  const ta = document.getElementById('ratify-phrasing');
+  const phrasing = ta && ta.value.trim();
+  if (!phrasing) { if (ta) ta.focus(); return; }
+  S.ratified = {
+    phrasing,
+    harmed: band().cast.filter(m => castStatus(m) === 'harmed').map(m => m.who),
+    when: Date.now(),
+    amended: false
+  };
+  document.getElementById('ratify-panel').innerHTML = '';
+  logEvent('ratify', `"${trim(phrasing)}"`);
+  renderFG();
+  flash('Ratified. Owning a trade-off with eyes open IS the win — that’s what governing is.');
+}
+
+// Changing a rule after ratifying doesn't erase the statement — it flags it,
+// so the learner sees that a new commitment is owed for the new rules.
+function markAmended() {
+  if (S.ratified && !S.ratified.amended) {
+    S.ratified.amended = true;
+    flash('You’ve amended a ratified constitution — your statement of accepted costs is out of date.');
+  }
 }
 
 function renderLog() {
@@ -1172,9 +1259,10 @@ async function addRule() {
   S.rules.push({ id: Date.now(), text, axis: move.axis, direction: move.direction, subtype: move.subtype, offlineClassified: move.offlineClassified });
   S.lastMove = move;
   recomputePositions();
+  markAmended();
   ta.value = '';
   logEvent('add', `"${trim(text)}" → ${move.axis} / ${move.subtype || move.direction}`);
-  renderRules(); renderCast(); clearBusy();
+  renderRules(); renderCast(); renderFG(); clearBusy();
 }
 
 let reviseId = null;
@@ -1200,10 +1288,11 @@ async function commitRule() {
     S.lastMove = move;
     S.cleared.delete(band().cast.find(m => m.axis === move.axis && m.dir === move.direction)?.id);
     recomputePositions();
+    markAmended();
     ta.value = ''; reviseId = null;
     document.getElementById('addrule').textContent = 'Add rule';
     logEvent('revise', `"${trim(text)}" → ${move.axis} / ${move.subtype || move.direction}`);
-    renderRules(); renderCast(); clearBusy();
+    renderRules(); renderCast(); renderFG(); clearBusy();
   } else {
     await addRule();
   }
@@ -1632,7 +1721,9 @@ function setBand(id) {
   S.rules = []; S.fieldGuide = []; S.surfaced = new Set(); S.fired = new Set();
   S.lastMove = null; S.lastFired = null; S.current = null;
   S.axisPosition = {}; S.formFlags = {}; S.cleared = new Set(); S.editLog = [];
+  S.ratified = null;
   S.values = [];
+  const rpEl = document.getElementById('ratify-panel'); if (rpEl) rpEl.innerHTML = '';
   document.getElementById('band').value = id;
   applyBandCopy();
   renderRules(); renderCast(); renderScene(); renderFG(); renderLog(); renderValues();
@@ -1734,7 +1825,8 @@ window.__civics = {
   constraintCast, isOnConstraint, reconcileVictim,
   runContest, concedeKeep, openExtract, commitExtract, castStatus, opposite,
   Speech, speakCurrent, refreshSpeechUI, CASE_SOURCES,
-  isLive, Nano, refreshStatus, refreshProviderUI, primeNano, setThinking, clearBusy
+  isLive, Nano, refreshStatus, refreshProviderUI, primeNano, setThinking, clearBusy,
+  openRatify, commitRatify, markAmended, renderFG
 };
 </script>
 </body>

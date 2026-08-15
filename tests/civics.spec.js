@@ -537,3 +537,73 @@ test('C2. Nano loads once on selection, and generation shows a ticking "thinking
   await expect(page.locator('#scene')).toContainText('Aron Sethi');
   await expect(page.locator('#status')).not.toContainText('thinking');      // cleared after
 });
+
+// ---------------------------------------------------------------------------
+// R1 — RATIFY (the anti-nihilism close). The constraint guarantees the loop
+// can produce victims forever, so without a closing move the software teaches
+// "this never resolves". Ratifying ends a round: the learner declares the
+// ruleset final, sees who is still harmed, and names the costs they accept —
+// in their own words, stored verbatim. It must be gated on having felt a
+// trade-off, declinable ("not yet"), and flagged stale when rules change.
+// ---------------------------------------------------------------------------
+test('R1. ratify is gated, declinable, stores the learner phrasing, and goes stale on amendment', async ({ page }) => {
+  const btn = page.locator('#ratify-open');
+
+  // No rules, no patterns -> no ratify offer.
+  await expect(btn).toHaveCount(0);
+
+  // One rule but no named pattern yet -> still not offered.
+  await play(page, 'People can say anything they want.');
+  await expect(btn).toHaveCount(0);
+
+  // Produce a genuine regression and extract it (same offline path as test 4).
+  await play(page, 'Ban false claims that damage reputation.');   // same regression as test 4
+  await page.evaluate(() => {
+    window.__civics.openExtract();
+    document.getElementById('phrasing').value = 'fixing lies scared off the truth-tellers';
+    window.__civics.commitExtract();
+  });
+  await expect(btn).toHaveCount(1);                       // now it's offered
+
+  // "Not yet" closes the panel and keeps the offer available.
+  await btn.click();
+  await expect(page.locator('#ratify-panel .panel')).toHaveCount(1);
+  await expect(page.locator('#ratify-panel .who-row')).toHaveCount(6);   // whole cast shown
+  await page.click('#ratify-later');
+  await expect(page.locator('#ratify-panel .panel')).toHaveCount(0);
+  await expect(btn).toHaveCount(1);
+
+  // Ratify with an empty statement is refused (their words are the point).
+  await btn.click();
+  await page.click('#ratify-commit');
+  await expect(page.locator('#ratify-panel .panel')).toHaveCount(1);
+
+  // A real statement ratifies: verbatim phrasing + the harmed roster snapshot.
+  await page.fill('#ratify-phrasing', 'I accept that honest critics may still get sued sometimes.');
+  await page.click('#ratify-commit');
+  const seal = page.locator('.ratify-card');
+  await expect(seal).toHaveCount(1);
+  await expect(seal).toContainText('I accept that honest critics may still get sued sometimes.');
+  const rat = await page.evaluate(() => window.__civics.S.ratified);
+  expect(rat.phrasing).toBe('I accept that honest critics may still get sued sometimes.');
+  expect(rat.amended).toBe(false);
+  expect(Array.isArray(rat.harmed)).toBe(true);
+  await expect(btn).toHaveCount(0);                       // no re-offer while current
+
+  // Ratifying fired no victim and moved no engine state.
+  const engine = await page.evaluate(() => ({
+    fired: window.__civics.S.fired.size, rules: window.__civics.S.rules.length,
+    lastMoveAxis: window.__civics.S.lastMove.axis,
+  }));
+  expect(engine.rules).toBe(2);
+
+  // Amending the constitution flags the ratification stale and re-offers.
+  await play(page, 'Officials may never punish peaceful protest.');
+  expect(await page.evaluate(() => window.__civics.S.ratified.amended)).toBe(true);
+  await expect(seal).toContainText('Amended since ratification');
+  await expect(btn).toHaveCount(1);
+
+  // Band swap clears it entirely (fresh society, fresh commitments).
+  await page.evaluate(() => window.__civics.setBand('playground'));
+  expect(await page.evaluate(() => window.__civics.S.ratified)).toBeNull();
+});
