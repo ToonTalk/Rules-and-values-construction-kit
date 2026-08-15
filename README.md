@@ -29,6 +29,11 @@ app. `v0.html` is kept as the pinned seed/contract.
   only a *new API key* waits for Save, so a half-typed key never goes live.
   Selecting a provider with no key keeps you on the canned bank — and says so
   rather than claiming to be live.
+- **Claude.ai artifact version:** `artifact.html` is a single-provider build
+  for publishing as a claude.ai artifact — keyless Claude via the viewer's own
+  claude.ai session, no provider choice, no key. A signed-out viewer gets the
+  full offline loop plus a banner explaining how to sign in (or pointing back
+  here). Regenerate it from `index.html` when the app changes.
 - **Speech (optional):** tick **🔊 speech** in the top bar to read scenes aloud
   (text-to-speech) and dictate rules/rebuttals by voice (speech-to-text). Off by
   default, feature-detected, and never required. Dictation needs a secure context
