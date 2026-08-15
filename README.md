@@ -10,6 +10,9 @@ browser** — that's the whole app. `v0.html` is kept as the pinned seed/contrac
 
 ## Run it
 
+- **Use it online:** https://toontalk.github.io/Rules-and-values-construction-kit/
+  (GitHub Pages, deployed from `main`). Being https, voice dictation works there
+  out of the box.
 - **Just open it:** double-click `index.html` (works offline with the canned
   case bank — no key needed).
 - **Or serve it:** `node server.js 3001` → http://localhost:3001
