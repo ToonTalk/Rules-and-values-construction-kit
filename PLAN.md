@@ -39,9 +39,10 @@ playground work, the abstraction is wrong; fix the engine, not the band.
   say what to *care about*) is what hands the learner from Phase 1 to Phase 2.
 
 ## Later
-UK/US/Singapore contrast on the same issue; compare constitutions across
-learners; the explicit justiciability ladder UI; a Constitutional-AI capstone
-(toggle/after significant progress — "the thing you just did has a name").
+UK/US/Singapore contrast on the same issue (**design settled — see below**;
+content blocked on Cindy); compare constitutions across learners; the explicit
+justiciability ladder UI; a Constitutional-AI capstone (toggle/after significant
+progress — "the thing you just did has a name").
 
 ---
 
@@ -72,3 +73,70 @@ two `form` cases — too-vague and too-specific). Before building it as visible
 rungs, confirm the mapping with Cindy: is `value → right → test → holding` how
 she'd stage the descent, and where exactly does the justiciability "snap" fall?
 Don't freeze the rungs until she's weighed in.
+
+---
+
+## UK / US / Singapore contrast — settled design (2026-08-15)
+
+Agreed with the author. The **mechanism** is buildable now; the **content** is
+blocked on Cindy (see the review slot at the end of this section).
+
+- **Free speech first.** Whether it generalizes to privacy / land is a separate
+  decision, taken after this one works.
+- **A general mechanism, seeded with three countries** — "run another ruleset
+  against my cast and diff the outcomes." Cross-learner comparison (the other
+  "Later" item) is then the same surface with classmates as the seed data, not
+  a second feature.
+- **A jurisdiction is a preset `axisPosition` map** — a stance on the same two
+  value axes, living in `BANDS['free-speech'].jurisdictions`. No new axis, no
+  new direction vocabulary, no new victim path.
+- **Opt-in, behind a button. Not a third tab.** Deliberately kept small: it
+  never sets `lastMove`, never fires a canned case, never touches `S.fired`,
+  and never participates in `requiredConstraint()`. The debugging loop is
+  untouched, so the neutrality tests keep their meaning.
+- **Descriptive, not normative** — "here is where your rule sits among real
+  traditions," *not* "choose a tradition and be held to it." Revisit the
+  normative version with Cindy.
+- **The one code change:** `castStatus()` currently reads `S.axisPosition` and
+  `S.formFlags` from globals. Parameterize it to take positions, so the same
+  function can score a jurisdiction. Everything else is config.
+- **The payload to design toward:** the learner discovers their own sentence is
+  already somebody's law — and already somebody else's constitutional
+  violation. Contrast is of *readings and positions*, never three simultaneous
+  victims (that would make "casualty of YOUR last move" illegible).
+
+### The bias risk the direction constraint does NOT cover
+The neutrality guard protects against leaning toward one side of a value axis.
+It does nothing about leaning toward one **country**, and "US free / Singapore
+authoritarian / UK sensible" is exactly the kind of political conclusion this
+tool exists not to smuggle in. Structural answers, in the spirit of the
+existing guards:
+
+- **No jurisdiction is harm-free.** Every seeded jurisdiction must harm at
+  least one cast member, and each characteristic protection must be paired with
+  its characteristic cost. Assert this the way B1 asserts band completeness.
+- **No scoring.** No totals, counts, or ranking anywhere in the UI. A
+  multi-column grid invites tallying the red dots — build it to show *which*
+  people differ, not how many.
+- **Vetted cases extend per jurisdiction**, each with a source link (B3), and
+  `sanitizeVictim()` strips anything else. Fabrication risk is highest here: a
+  model asked about another country's statutes will invent citations happily.
+
+### Open item — for Cindy, before any of this ships
+Unlike the non-graphic hypotheticals elsewhere in the app, every jurisdictional
+statement is a **factual claim about real law** that can be wrong and can go
+stale. Nothing in this section reaches GitHub Pages before review. Per
+jurisdiction (UK / US / SG), Cindy to confirm or fill:
+
+1. Its position on `criticism-vs-reputation` and on `freedom-vs-safety`
+   (`toward-restriction` | `toward-permission`) — **and whether that binary is
+   honest for that country at all.** If a tradition doesn't reduce to a side,
+   say so now; that's a design input, not a rounding error.
+2. A one-sentence statement of how a rule reads in that jurisdiction, at a
+   13-year-old's reading level, using no comparative adjectives.
+3. **Which cast member it harms, and the cost sentence** — the "no jurisdiction
+   is harm-free" slot. Mandatory, not optional.
+4. Citable cases/statutes for the vetted allow-list, each with a stable source
+   URL.
+5. A currency check: which of these dates fastest, and what should trigger a
+   re-review.
