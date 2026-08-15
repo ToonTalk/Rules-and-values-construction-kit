@@ -5,8 +5,9 @@ surfaces a specific person harmed by each rule; the learner debugs; over rounds
 they extract transferable principles into a **field guide**. Built from the
 `v0.html` seed per `SPEC.md` and `PLAN.md`.
 
-Single file, no build step, BYO-key, multi-provider. **Open `index.html` in a
-browser** — that's the whole app. `v0.html` is kept as the pinned seed/contract.
+Single file, no build step, multi-provider — BYO cloud key, on-device Gemini
+Nano, or fully offline. **Open `index.html` in a browser** — that's the whole
+app. `v0.html` is kept as the pinned seed/contract.
 
 ## Run it
 
@@ -16,8 +17,18 @@ browser** — that's the whole app. `v0.html` is kept as the pinned seed/contrac
 - **Just open it:** double-click `index.html` (works offline with the canned
   case bank — no key needed).
 - **Or serve it:** `node server.js 3001` → http://localhost:3001
-- **Go live:** pick a provider, paste an API key (stored only in your browser's
-  `localStorage`), Save. Without a key it runs fully offline.
+- **Go live, no key (desktop Chrome):** pick **Chrome built-in (Gemini Nano)**.
+  It runs the model *on-device* — no key, no account, and nothing you type
+  leaves your computer, which is the setting to use with a class. Chrome
+  downloads the model once on your first round. If the browser has no built-in
+  AI the app says so in the status bar and stays on the canned bank.
+- **Go live with a cloud provider:** pick Anthropic / OpenAI / Gemini, paste an
+  API key (stored only in your browser's `localStorage`), press **Save**.
+- **Which engine is answering** is always named in the status bar under the
+  header. Provider, model, roam and speech apply the instant you change them;
+  only a *new API key* waits for Save, so a half-typed key never goes live.
+  Selecting a provider with no key keeps you on the canned bank — and says so
+  rather than claiming to be live.
 - **Speech (optional):** tick **🔊 speech** in the top bar to read scenes aloud
   (text-to-speech) and dictate rules/rebuttals by voice (speech-to-text). Off by
   default, feature-detected, and never required. Dictation needs a secure context

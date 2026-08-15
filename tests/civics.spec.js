@@ -413,3 +413,55 @@ test('B3. every vetted real case has a source link, and the scene renders it as 
   await expect(link).toHaveAttribute('href', /^https:\/\/en\.wikipedia\.org\/wiki\//);
   await expect(link).toContainText('Kelo');
 });
+
+// ---------------------------------------------------------------------------
+// C1 — CONFIG APPLIES INSTANTLY, and "live" is not the same as "has a key".
+// Regression: the provider dropdown only took effect on Save, so a restored
+// cloud key from localStorage kept answering while the UI read "Offline
+// (canned)" — the learner could not tell which engine was talking.
+// ---------------------------------------------------------------------------
+test('C1. provider applies without Save; keyless cloud is offline, on-device Nano is live', async ({ page }) => {
+  const isLive = () => page.evaluate(() => window.__civics.isLive());
+  const provider = () => page.evaluate(() => window.__civics.cfg.provider);
+
+  expect(await isLive()).toBe(false);                       // default: canned
+
+  // Selecting a cloud provider applies immediately -- but with no key it must
+  // still run canned, and must SAY so rather than claiming to be live.
+  await page.selectOption('#provider', 'openai');
+  expect(await provider()).toBe('openai');                  // no Save needed
+  expect(await isLive()).toBe(false);                       // no key -> canned
+  await expect(page.locator('#status')).toContainText('no API key yet');
+  await expect(page.locator('#status')).not.toContainText('Live:');
+  await expect(page.locator('#key')).toBeVisible();         // cloud needs the key UI
+
+  // On-device Nano is live with no key at all, and hides the key/Save UI.
+  await page.selectOption('#provider', 'nano');
+  expect(await isLive()).toBe(true);
+  await expect(page.locator('#key')).toBeHidden();
+  await expect(page.locator('#save')).toBeHidden();
+
+  // Back to offline, instantly.
+  await page.selectOption('#provider', '');
+  expect(await isLive()).toBe(false);
+  await expect(page.locator('#status')).toContainText('Offline (canned cases)');
+
+  // A restored cloud config must not be silently overridden by the dropdown:
+  // switching to Offline really does switch the ENGINE, not just the label.
+  await page.evaluate(() => {
+    const civ = window.__civics;
+    civ.cfg.provider = 'openai'; civ.cfg.key = 'sk-fake-key-not-used';
+  });
+  expect(await isLive()).toBe(true);
+  await page.selectOption('#provider', '');
+  expect(await isLive()).toBe(false);
+  // and the canned loop still runs with that stale key sitting in cfg
+  const out = await page.evaluate(async () => {
+    document.getElementById('newrule').value = 'People can say anything they want.';
+    await window.__civics.commitRule();
+    await window.__civics.testIt();
+    return { who: window.__civics.S.current.who, canned: !!window.__civics.S.current._cannedId };
+  });
+  expect(out.canned).toBe(true);       // came from the bank, not the network
+  expect(out.who).toBeTruthy();
+});

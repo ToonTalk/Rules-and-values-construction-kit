@@ -123,6 +123,7 @@
   <span class="spacer"></span>
   <select id="provider" title="LLM provider">
     <option value="">Offline (canned)</option>
+    <option value="nano">Chrome built-in (Gemini Nano) &#183; on-device, no key</option>
     <option value="anthropic">Anthropic</option>
     <option value="openai">OpenAI</option>
     <option value="gemini">Gemini</option>
@@ -659,6 +660,15 @@ const S = {
 };
 const cfg = { provider: '', model: '', key: '', unconstrained: false, speech: false };
 
+// Which providers are cloud calls that need a BYO key. Chrome's built-in
+// Gemini Nano runs on-device, so "live" must not be defined as "has a key".
+const NEEDS_KEY = { anthropic: 1, openai: 1, gemini: 1 };
+const PROVIDER_LABEL = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', nano: 'Chrome built-in AI' };
+// The single source of truth for online vs the canned bank. A provider that
+// cannot actually answer (cloud, no key) is NOT live: it degrades to offline.
+function isLive() { return !!cfg.provider && (!NEEDS_KEY[cfg.provider] || !!cfg.key); }
+function persistCfg() { try { localStorage.setItem('civics_cfg', JSON.stringify(cfg)); } catch (e) {} }
+
 const band = () => BANDS[S.band];
 const opposite = d => d === 'toward-restriction' ? 'toward-permission' : 'toward-restriction';
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -672,8 +682,70 @@ function logEvent(kind, detail) { S.editLog.push({ t: Date.now(), kind, detail }
    ========================================================================= */
 function llmError(kind, message) { const e = new Error(message); e.kind = kind; return e; }
 
+/* -------------------------------------------------------------------------
+   CHROME BUILT-IN AI (Gemini Nano) — on-device: no key, no network, nothing
+   leaves the machine. Two API shapes exist in the wild (the current
+   `LanguageModel` global and the older `ai.languageModel`); support both and
+   treat "absent" like "no key" — the app just stays on the canned bank.
+   Nano is small, so it leans hard on the code-side guards: sanitizeVictim()
+   and reconcileVictim() still decide the side, exactly as for a cloud model.
+   ------------------------------------------------------------------------- */
+const Nano = {
+  api() {
+    if (typeof globalThis.LanguageModel !== 'undefined' && globalThis.LanguageModel) {
+      return { m: globalThis.LanguageModel, legacy: false };
+    }
+    const legacy = (globalThis.ai && globalThis.ai.languageModel)
+                || (globalThis.chrome && globalThis.chrome.aiOriginTrial && globalThis.chrome.aiOriginTrial.languageModel);
+    return legacy ? { m: legacy, legacy: true } : null;
+  },
+  supported() { return !!Nano.api(); },
+  // -> 'available' | 'downloadable' | 'downloading' | 'unavailable'
+  async availability() {
+    const a = Nano.api();
+    if (!a) return 'unavailable';
+    try {
+      if (!a.legacy && a.m.availability) return String(await a.m.availability());
+      const caps = await a.m.capabilities();   // legacy shape
+      return { readily: 'available', 'after-download': 'downloadable', no: 'unavailable' }[caps && caps.available] || 'unavailable';
+    } catch (e) { return 'unavailable'; }
+  },
+  async ask(system, user) {
+    const a = Nano.api();
+    if (!a) throw llmError('nano', 'This browser has no built-in AI. Use desktop Chrome, or pick a cloud provider — or stay offline (canned), which needs nothing.');
+    const avail = await Nano.availability();
+    if (avail === 'unavailable') throw llmError('nano', 'Chrome’s built-in AI is unsupported or switched off on this device. Check chrome://on-device-internals, or pick a cloud provider.');
+    if (avail !== 'available') flash('First run: Chrome is fetching Gemini Nano (a few GB, once). The canned bank still works meanwhile.');
+    let session;
+    try {
+      const opts = a.legacy
+        ? { systemPrompt: system }
+        : {
+            initialPrompts: [{ role: 'system', content: system }],
+            monitor: (m) => m.addEventListener('downloadprogress', (e) => {
+              const frac = e.total ? e.loaded / e.total : (e.loaded <= 1 ? e.loaded : 0);
+              setBusy(`Downloading the on-device model… ${Math.round(frac * 100)}% (first run only)`);
+            })
+          };
+      session = await a.m.create(opts);
+      return await session.prompt(user);
+    } catch (e) {
+      if (e && e.kind) throw e;
+      throw llmError('nano', 'Chrome’s built-in AI failed: ' + ((e && e.message) || String(e)));
+    } finally {
+      try { if (session && session.destroy) session.destroy(); } catch (e2) {}
+    }
+  }
+};
+
 async function callLLM(system, user) {
-  if (!cfg.provider || !cfg.key) throw llmError('offline', 'offline');
+  if (!isLive()) throw llmError('offline', 'offline');
+  // On-device: not a fetch at all, so it returns before the HTTP plumbing.
+  if (cfg.provider === 'nano') {
+    return await Nano.ask(
+      system + '\n\nIMPORTANT: reply with the raw JSON object only — no markdown, no code fences, no words before or after it.',
+      user);
+  }
   let r, d;
   try {
     if (cfg.provider === 'anthropic') {
@@ -741,7 +813,7 @@ async function llmJSON(system, user) {
    ========================================================================= */
 async function classifyEdit(ruleText, priorRules) {
   const B = band();
-  if (!cfg.provider || !cfg.key) return { ...cannedClassify(ruleText), offlineClassified: false };
+  if (!isLive()) return { ...cannedClassify(ruleText), offlineClassified: false };
   const sys =
 `You classify a proposed ${B.subject} rule as a single MOVE.
 Return ONLY JSON: {"axis": one of ${JSON.stringify(Object.keys(B.axes))}, "direction": "toward-restriction" or "toward-permission"}.
@@ -794,7 +866,7 @@ function requiredConstraint() {
    ========================================================================= */
 async function summonVictim(c) {
   const B = band();
-  if (!cfg.provider || !cfg.key) return cannedVictim(c);
+  if (!isLive()) return cannedVictim(c);
   const unsurfaced = Object.keys(B.concepts).filter(k => !S.surfaced.has(k));
   // CODE owns which side: the constraint pins the eligible cast member(s).
   const eligible = constraintCast(c);
@@ -1117,7 +1189,8 @@ function showError(e, retry) {
   const el = document.getElementById('scene');
   const kindMsg = {
     auth: 'Your API key was rejected.', rate: 'The provider is rate-limiting you.',
-    net: 'Could not reach the provider.', parse: 'The provider sent back something unreadable.'
+    net: 'Could not reach the provider.', parse: 'The provider sent back something unreadable.',
+    nano: 'Chrome’s built-in AI could not answer.'
   }[e.kind] || (e.message || 'Something went wrong.');
   el.innerHTML = `<div class="scene">
     <div class="note warn"><b>${esc(kindMsg)}</b><br>${esc(e.message || '')}</div>
@@ -1183,7 +1256,7 @@ async function submitContest() {
 
 async function runContest(v, objection) {
   const B = band();
-  if (!cfg.provider || !cfg.key) {
+  if (!isLive()) {
     // Offline: concede if the objection introduces the narrowing the case is sensitive to.
     const re = v.concedeIf;
     if (re && re.test(objection)) return { verdict: 'concede', message: v.concedeMsg || 'Your narrower wording no longer reaches this person. Keep the rule.' };
@@ -1276,7 +1349,7 @@ async function answerQuestion() {
   const out = document.getElementById('answer-out');
   setBusy('Answering with and without your values…');
   let without, withv;
-  if (!cfg.provider || !cfg.key) {
+  if (!isLive()) {
     if (custom || !dilemma) {
       without = 'Default answer: with no values to steer it, the tool falls back to caution and the status quo — it avoids the choice that could go visibly wrong.';
       withv = S.values.length
@@ -1329,7 +1402,7 @@ async function compileDown() {
   const value = S.values[S.values.length - 1].text;
   setBusy('Compiling your value down to a concrete test…');
   let text;
-  if (!cfg.provider || !cfg.key) {
+  if (!isLive()) {
     text = `Concrete test for “${value}”: pick the hardest real case where honoring it costs you something. Write the scenario, then the pass/fail line — e.g. “When <a specific situation> happens, the answer MUST be <X>; if it is <Y>, the value failed.” A value you can’t turn into a pass/fail line isn’t enforceable yet.`;
   } else {
     try {
@@ -1349,7 +1422,7 @@ async function decompileUp() {
   if (!S.rules.length) { out.innerHTML = `<div class="note warn">Write some rules in the Rules tab first, then decompile them.</div>`; return; }
   setBusy('Decompiling your rules up to the value beneath them…');
   let text;
-  if (!cfg.provider || !cfg.key) {
+  if (!isLive()) {
     const axesTouched = [...new Set(S.rules.map(r => r.axis))].map(a => band().axes[a]).join('; ');
     text = `The value under your rules looks like a stance on: ${axesTouched}. Read together, your rules say you care most about whichever side you kept choosing. Name that in one sentence — that sentence is the value you’ve been writing all along, one rule at a time.`;
   } else {
@@ -1425,14 +1498,50 @@ function refreshSpeechUI() {
   if (S.current) renderScene(); // refresh the scene's read-aloud button
 }
 
+// Cloud providers need a model id + key (and Save to store the key); offline
+// and on-device Nano need neither, so hide the fields that don't apply.
+function refreshProviderUI() {
+  const needsKey = !!NEEDS_KEY[cfg.provider];
+  ['model', 'key', 'save'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('hide', !needsKey);
+  });
+}
+
+// The status line is the ONLY place a learner can see which engine is really
+// answering, so it must track cfg exactly — never claim "Live" while the
+// canned bank is what's actually running.
+let statusToken = 0;
 function refreshStatus() {
-  const live = cfg.provider && cfg.key;
   const mode = cfg.unconstrained
     ? 'Roam mode (AI-literacy): the neutrality constraint is OFF — watch the model’s tilt.'
     : 'Code picks the victim’s side (a casualty of your last move); the model only voices it.';
-  document.getElementById('status').textContent = live
-    ? `Live: ${cfg.provider}${cfg.model ? ' (' + cfg.model + ')' : ''}. ${mode}`
-    : `Offline (canned cases). Add a key above for live, rule-specific victims. ${mode}`;
+  const el = document.getElementById('status');
+  const token = ++statusToken;   // a later refresh must win over an in-flight async one
+  let head;
+  if (!cfg.provider) {
+    head = 'Offline (canned cases). Pick a provider above for live, rule-specific victims.';
+  } else if (NEEDS_KEY[cfg.provider] && !cfg.key) {
+    head = `${PROVIDER_LABEL[cfg.provider]} is selected but has no API key yet — still offline (canned). Paste a key and press Save.`;
+  } else if (cfg.provider === 'nano') {
+    head = 'Chrome built-in AI (Gemini Nano) — checking availability…';
+  } else {
+    head = `Live: ${cfg.provider}${cfg.model ? ' (' + cfg.model + ')' : ''}.`;
+  }
+  el.textContent = `${head} ${mode}`;
+  // Nano's availability is async (and may need a one-time download), so settle
+  // the wording once we actually know.
+  if (cfg.provider === 'nano') {
+    Nano.availability().then(a => {
+      if (token !== statusToken) return;
+      const note =
+        a === 'available'    ? 'Live: Chrome’s built-in Gemini Nano — on-device, no key, nothing leaves your computer.'
+      : a === 'downloadable' ? 'Chrome’s built-in Gemini Nano — the model downloads once on your first round, then runs on-device.'
+      : a === 'downloading'  ? 'Chrome is downloading Gemini Nano now — the first round waits for it; canned cases still work.'
+      : 'No built-in AI in this browser, so this is offline (canned cases). Desktop Chrome only — or pick a cloud provider.';
+      el.textContent = `${note} ${mode}`;
+    });
+  }
 }
 
 function applyBandCopy() {
@@ -1481,6 +1590,7 @@ function loadCfg() {
   document.getElementById('key').value = cfg.key || '';
   document.getElementById('unconstrained').checked = !!cfg.unconstrained;
   document.getElementById('speech').checked = !!cfg.speech;
+  refreshProviderUI();
   refreshStatus();
   refreshSpeechUI();
 }
@@ -1503,24 +1613,32 @@ function wire() {
   document.getElementById('strand').onclick = strandValue;
   document.getElementById('compile').onclick = compileDown;
   document.getElementById('decompile').onclick = decompileUp;
-  // config
-  document.getElementById('save').onclick = () => {
-    cfg.provider = document.getElementById('provider').value;
-    cfg.model = document.getElementById('model').value.trim();
-    cfg.key = document.getElementById('key').value.trim();
-    cfg.unconstrained = document.getElementById('unconstrained').checked;
-    cfg.speech = document.getElementById('speech').checked;
-    localStorage.setItem('civics_cfg', JSON.stringify(cfg));
-    refreshStatus();
+  // config — everything applies the MOMENT you change it. Only a new API key
+  // waits for Save, so a half-typed key never goes live mid-keystroke.
+  const providerSel = document.getElementById('provider');
+  providerSel.onchange = () => {
+    cfg.provider = providerSel.value;
+    persistCfg(); refreshProviderUI(); refreshStatus();
   };
+  const modelInp = document.getElementById('model');
+  modelInp.oninput = () => { cfg.model = modelInp.value.trim(); persistCfg(); refreshStatus(); };
+  const keyInp = document.getElementById('key');
+  const saveKey = () => {
+    cfg.key = keyInp.value.trim();
+    persistCfg(); refreshStatus();
+    flash(cfg.key ? 'Key saved in this browser only.' : 'Key cleared — back to the canned bank.');
+  };
+  document.getElementById('save').onclick = saveKey;
+  keyInp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); saveKey(); } };
   document.getElementById('unconstrained').onchange = () => {
-    cfg.unconstrained = document.getElementById('unconstrained').checked; refreshStatus();
+    cfg.unconstrained = document.getElementById('unconstrained').checked;
+    persistCfg(); refreshStatus();
   };
   // speech (optional, off by default)
   document.getElementById('speech').onchange = () => {
     cfg.speech = document.getElementById('speech').checked;
     if (!cfg.speech) Speech.stop();
-    localStorage.setItem('civics_cfg', JSON.stringify(cfg));
+    persistCfg();
     refreshSpeechUI();
   };
   document.addEventListener('click', (e) => {
@@ -1546,7 +1664,8 @@ window.__civics = {
   classifyEdit, cannedClassify, isRegression, sanitizeVictim, recomputePositions,
   constraintCast, isOnConstraint, reconcileVictim,
   runContest, concedeKeep, openExtract, commitExtract, castStatus, opposite,
-  Speech, speakCurrent, refreshSpeechUI, CASE_SOURCES
+  Speech, speakCurrent, refreshSpeechUI, CASE_SOURCES,
+  isLive, Nano, refreshStatus, refreshProviderUI
 };
 </script>
 </body>
