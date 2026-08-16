@@ -29,6 +29,15 @@ app. `v0.html` is kept as the pinned seed/contract.
   only a *new API key* waits for Save, so a half-typed key never goes live.
   Selecting a provider with no key keeps you on the canned bank — and says so
   rather than claiming to be live.
+- **Draft under evaluation:** `draft-childrens-rights.html` is the full app
+  plus a fifth band, **children's rights (13+)** — protection vs autonomy,
+  adults' authority vs the child's voice, with "best interests of the child"
+  as the too-vague jaw and a bright-line age rule as the too-specific jaw
+  (vetted cases: Gillick, In re Gault, Prince v. Massachusetts, UNCRC). It
+  opens on the new band and wears a DRAFT chip; the deployed `index.html` is
+  untouched. `tests/draft-childrens.spec.js` holds the band to the same
+  structural contract as the shipped ones. If adopted, the band block moves
+  into `index.html` and the draft file + its spec are retired.
 - **Claude.ai artifact version:** `artifact.html` is a single-provider build
   for publishing as a claude.ai artifact — keyless Claude via the viewer's own
   claude.ai session, no provider choice, no key. A signed-out viewer gets the
